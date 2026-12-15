@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "rules": [
+    {
+      "id": "example-only",
+      "component": "plugin/example/example.php",
+      "from_inclusive": "1.0",
+      "until_exclusive": "1.3"
+    }
+  ]
+}

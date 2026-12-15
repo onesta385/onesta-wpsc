@@ -1,0 +1,35 @@
+# Local WordPress file integrity
+
+The core command runs with PHP 8.2+ and PDO SQLite. It neither loads WordPress nor executes PHP from the inspected tree. Use a stationary, trusted, **offline copy** of one WordPress installation. Use absolute paths to the copy and a separate, existing private directory owned by the operator. Keep both outside web serving and synchronization services. The private directory holds relative paths, baselines and checkpoints; the terminal report uses screened relative paths for ordinary changes and hashes for restricted names and uploads. Name hashes are not anonymization against guessing.
+
+```sh
+php integrity.php run /absolute/wp-copy /absolute/private-state
+php integrity.php approve /absolute/wp-copy /absolute/private-state RUN_ID
+php integrity.php run /absolute/wp-copy /absolute/private-state
+```
+
+Verify the origin of the offline copy independently before authorizing its first baseline. The first run reports the observed file count and a pending baseline with exit 3. Before the first baseline, ordinary additions are summarized. Executable uploads are reported immediately, with executable_upload_count and executable_upload_ids. Review each file in private. If any are present, approval requires the exact run ID and the additional argument --accept-executable-uploads. This records your acceptance of the observed state; it does not establish that a file is safe. Inspect its status, compare your own known-good source, then substitute that exact run ID in the second command. A complete later run compares against the last explicitly approved baseline. Viewing or repeating a scan never promotes it. Keep state outside the copy. Protect its SQLite database with OS permissions, and use a separate state directory per copy. Restore a backed-up state directory only while the CLI is stopped.
+
+For a resumable run use `start` once, then `tick` for a bounded step. `run` finishes an interrupted run or starts the next comparison after completion. `status` reads the existing checkpoint. A repeated start during an unfinished run is refused. The store commits each step in one SQLite transaction. An interrupted transaction rolls back. A process lock serializes work on the same canonical root and the same private state directory. A small root-specific lock file is kept in the system temporary directory so later invocations lock the same file.
+
+| What the offline check covers | Coverage |
+| --- | --- |
+| Standard file types | PHP, JS, CSS, HTML and HTM, matched without regard to case. Only ASCII letters, digits, underscore, dot, slash and hyphen are accepted in these relative paths. Hidden segments are excluded. |
+| Normal exclusions | Dependency, upload, cache, upgrade, database and export directories, links, and path segments containing `secret`, `credential`, `backup`, `dump` or `wp-config` (case-insensitive substring matches) are excluded from the ordinary pass. The exact eligibility predicate travels with the release in Scanner::allowed. Examples of exclusions are vendor and node_modules. Other extensions, including server configuration files, are outside this pass. |
+| Standard uploads | A separate pass checks executable file types under wp-content/uploads. Ordinary media and custom uploads locations are outside this check. Missing, unreadable or unsupported portions of that tree can make coverage incomplete. |
+| Limits | 16 MiB per file, normally up to 8 MiB per upstream tick, 32 directory frames, 10,000 directory entries per folder and 100,000 entries per walk. A larger eligible file may be read alone up to the file limit. |
+| Interpreting counts | Each skipped directory represents an unmeasured subtree. excluded_delta compares counts with the approved scan when that information exists. A change in excluded_delta alone does not change the exit code. Review this field alongside coverage and findings. Files outside the measured set remain unassessed. |
+
+A coverage event may include a location_id. Run `php integrity.php resolve ABS_COPY ABS_PRIVATE_STATE ID` to look up the relative file or directory locally. The same command accepts an executable upload or file event ID. A lookup in an unused state directory returns start_required without creating scan state. A concurrent scan can return busy. Treat this output and the state database as private. If a limit is reached, read the affected location and arrange an independent inspection of that portion of the offline copy. An incomplete run stays ineligible for approval; changing the evidence to force approval would invalidate the comparison.
+
+Timings from one Windows test with fictional input were approximately 38 seconds for 3,000 PHP files, 24 seconds for 3,000 images in one directory and 137 seconds for a directory with about 10,000 entries. Storage, directory size and operating system affect the result.
+
+The JSON includes run ID, completion, coverage, baseline approval and events with change type plus a SHA-256 of the relative filename. Added, modified and deleted are relative to the approved baseline. To correlate a known file locally, hash its relative path using forward slashes, UTF-8 and no newline. Exit 1 means changes need review. Exit 2 means invalid input, denied approval, or an operational error. Exit 3 means incomplete coverage, an unfinished run or an unapproved first baseline. Exit 0 requires a complete comparison with accepted coverage or a successful explicit baseline approval. An approved baseline only describes the bytes you chose. The copy is a point-in-time snapshot; synchronized text conversions can also change hashes. The command schedules no recurring jobs and sends no notifications outside standard output.
+
+The offline version/configuration report described in usage.md is an optional Python tool. The core integrity CLI works with PHP alone.
+
+## Compare with an official WordPress release
+
+Obtain the WordPress.org checksums JSON separately over HTTPS for the exact installed release and locale, and save it privately. Run php checksums.php ABS_COPY ABS_MANIFEST. It reads local files only, compares eligible WordPress core paths with the MD5 values used by the official distribution, and reports the manifest SHA-256. Expected mismatches, absent files and intentionally out-of-scope paths are reported separately. An untrusted or incomplete manifest cannot establish the origin of a release. It also looks for unlisted files in wp-admin and wp-includes; extra files produce a finding. Site-specific content and unrelated root files are outside this comparison. Use the baseline comparison for subsequent changes. [WordPress checksum reference](https://developer.wordpress.org/reference/functions/get_core_checksums/)
+
+The checksum command returns 0 for a complete match in scope, 1 for differences or extra files, 2 for a usage or input error, and 3 when verification is incomplete without a positive difference. To identify an extra file, rerun with `--show-extra-paths` and inspect the relative name locally. Keep this optional output private; the default report includes only an ID for extras.
